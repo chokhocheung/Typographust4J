@@ -2,7 +2,7 @@
 
 > 針對原版 `StemMeasurer` 僅採用單一拉丁常數 `REGULAR_STEM_RATIO = 0.082`，導致幾乎所有中文黑體、明體／宋體、楷體的預設字重都被誤判為 `100` 並觸發 `MISMATCH` 的問題，本文件提出基於實測數據的**零使用者介入自動化方案**。
 >
-> （目前僅制定設計方案，尚未修改既有 Java 程式碼。）
+> （**狀態：已實作**，並於 **2027-01-02** 透過 `Noto Sans TC`、`Noto Serif TC` 及 Windows 內建中文字型共 **23 套真實 CJK 字型**完成掃描線優化與跨字型再校準，詳見 [§7](#7-跨字型掃描線優化與再校準noto-sans-tc--noto-serif-tc--23-套實測)）
 
 ---
 
@@ -160,3 +160,53 @@ else:
 1. **`StemMeasurer.java`**：新增 `StemKind` enum、`StemProfile` record 與 `measureProfile(GlyphReader, cmap, upem)`（保留原 `measure` 作為無 `cmap` 回退）。
 2. **`AxisModels.java`**：`FontShape` 加入可選的 `minStroke`（`masterStrain` 減細警告改用 `minStroke` 檢查）。
 3. **`SourceFace.java` / `FamilyAssembler.java`**：改呼叫 `StemMeasurer.measureProfile(...)` 並將 `StemKind` 與 `minStroke` 傳遞給 `SourceFont`。
+
+---
+
+## 7. 跨字型掃描線優化與再校準（Noto Sans TC / Noto Serif TC · 23 套實測）
+
+後續利用 **`Noto Sans TC`** 全部 9 個官方靜態字重（`Thin 100 – Black 900`）＋官方 VF、**`Noto Serif TC`** 全部 8 個官方靜態字重（`ExtraLight 200 – Black 900`）＋官方 VF，以及系統 6 套字型（`msjhl` / `msjh` / `msjhbd` / `mingliu` / `mingliub` / `kaiu`）進行交叉驗證後，發現原初版有 4 項可顯著改善之處，已全部實作於現時版本。
+
+### 7.1 四項實測發現
+
+1. **`MIN_PER_GLYPH` 在粗體區段會倒退**：
+   - 在 `Noto Sans TC` 上，每字取最窄段（`minH`）從 `Bold` 到 `Black` 反而由 `0.0666` 掉到 `0.0620 → 0.0590`，在 `Noto Serif TC` 上則長期偏低（Regular 測得 `41.7u`，實際直筆約 `66–68u`）。
+   - 改用**逐字中位數（`MEDIAN_PER_GLYPH`）**後，23 套字型的筆畫量測全面呈**嚴格單調遞增**（`Noto Sans TC`: `0.0300 → 0.1160`；`Noto Serif TC`: `0.0440 → 0.1150`；`msjh`: `0.0400 → 0.0522 → 0.0869`），且黑體／楷體與明體的 `medH / medV` 差距拉得非常乾淨（黑體／楷體 `≤ 1.12` vs 明體 `≥ 1.47`）。
+2. **輕重側筆畫成長不對稱**：
+   - **`CJK_SANS`**：加粗側（`> 400`）每 +100 約 **`1.15×`**；減幼側（`< 400`）較陡峭，實測 `Noto Sans TC`（`30/77`）與 `msjhl/msjh`（`40.0/56.2`）皆符合每 −100 縮小 **`1.36×`**。
+   - **`CJK_HIGH_CONTRAST`**：因橫筆幾乎不隨字重改變，直筆需成長較快——加粗側 **`1.18×`**、減幼側 **`1.24×`**。
+3. **橫豎筆同步比例（`yWeightRatio`）**：
+   - **`CJK_SANS`**：`Noto Sans TC` 全 9 字重約 `0.95`、`msjh → msjhbd` 約 `0.89`，校準為 **`0.92`**（取代初值 `0.85`）。
+   - **`CJK_HIGH_CONTRAST`**：`Noto Serif TC` 橫筆（`日H`、`工H`）從 `ExtraLight (200)` 到 `Black (900)` 始終維持在 **`28–29u`**（`ΔH/ΔV ≈ 0.00`），因此由 `0.45` 修正為 **`0.08`**，避免 `ExtraLight` 細橫筆斷裂與 `Black` 橫筆膨脹。
+4. **字寬補償與全形 CJK 固定字寬**：
+   - 兩套官方 Noto TC 家族的全形漢字（`'中'`）在所有字重下 `advance` 皆**嚴格固定為 `1000`（變化量 `0`）** → `Deformation.applyInto(..., fixedAdvance)` 與 `FontBuilder` 新增固定字寬置中路徑。
+   - 比例拉丁字（`'H'`）實測 `Δadvance / Δstem ≈ 0.53–0.56` → `Deformation.ADVANCE_COMPENSATION` 由 `0.80` 修正為 **`0.55`**。
+
+### 7.2 現行已實作參數（`StemMeasurer.java`）
+
+| `StemKind` | `regularRatio` (`medH`) | `weightRatio`（加粗側） | `lightWeightRatio`（減幼側） | `yWeightRatio` | 判斷條件 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `GENERAL` | `0.082` | `1.17` | `1.17` | `1.00` | `cjkRatio < 0.25` |
+| `CJK_SANS` | **`0.060`** | **`1.15`** | **`1.36`** | **`0.92`** | CJK 預設 |
+| `CJK_HIGH_CONTRAST` | **`0.054`** | **`1.18`** | **`1.24`** | **`0.08`** | `medH / medV >= 1.35` |
+| `CJK_BRUSH` | **`0.050`** | `1.12` | `1.25` | `0.70` | `medH/minH >= 1.65 && medV/minV >= 1.65` |
+
+- `measureProfile()` 內改呼叫 6 參數 `inferWeight(anchorStem, upem, regularRatio, boldRatio, lightRatio, 25)`，避免 CJK 誤套用拉丁 `1.17`。
+- `safeMin = Math.min(cjkMedH, cjkMinV)`，持續保護明體細橫筆與楷體尖細筆鋒。
+
+### 7.3 跨字型端對端驗證結果
+
+- **系統 6 套中文字型（0 誤判、0 mismatch）**：
+  - `msjhl.ttc` (`290`)：`CJK_SANS`，`measW = 275` (`-15`)
+  - `msjh.ttc` (`400`)：`CJK_SANS`，`measW = 350` (`-50`)
+  - `msjhbd.ttc` (`700`)：`CJK_SANS`，`measW = 675` (`-25`)
+  - `mingliu.ttc` (`400`)：`CJK_HIGH_CONTRAST`，`measW = 325` (`-75`)
+  - `mingliub.ttc` (`400`)：`CJK_HIGH_CONTRAST`，`measW = 325` (`-75`)
+  - `kaiu.ttf` (`400`)：`CJK_BRUSH`，`measW = 400` (`0`)
+- **`Noto Sans TC`（`Regular → 100..900` 合成 VF）**：
+  - `stem` 由 `58.0 → 69.9`（貼近真實 `75–77u`）；`adv中` 全 9 字重 **`1000 / 1000`**；`advH` 誤差 `0–5u`。
+  - 端對端 **MAPE**：**`日V = 11.1%`**、**`日H = 12.7%`**（`Black`: `147.0` vs `150.0`, `-2.0%`）。
+- **`Noto Serif TC`（`Regular → 200..900` 合成 VF，8/8 分類正確、0 mismatch）**：
+  - `stem` 由 `41.7 → 61.0`（貼近真實 `66–68u`）；`adv中` 全 8 字重 **`1000 / 1000`**。
+  - 端對端 **MAPE**：`日V` 由 `21.8% →` **`6.4%`**；`日H` 由 `24.8% →` **`11.6%`**。
+- **官方 VF 結構備忘**：`NotoSansTC-VariableFont_wght.ttf`（11.8 MB）與 `NotoSerifTC-VariableFont_wght.ttf`（16.8 MB）皆採用 **單一 `gvar` master + `avar` 非線性映射**（`sharedTuples = 1`）。

@@ -23,15 +23,16 @@ import java.util.Map;
 public final class StemMeasurer {
     /** Stem thickness of a nominal Regular Latin sans/serif, as a fraction of the em. */
     private static final double GENERAL_REGULAR_RATIO = 0.082;
-    /** CJK Hei/Sans regular vertical stem ratio (calibrated across real fonts). */
-    private static final double CJK_SANS_REGULAR_RATIO = 0.050;
-    /** CJK Ming/Song regular vertical stem ratio (high-contrast horizontal/vertical strokes). */
-    private static final double CJK_CONTRAST_REGULAR_RATIO = 0.042;
-    /** CJK Kai/Brush regular mid-stroke ratio (computed from all scanline runs to ignore fine tips). */
-    private static final double CJK_BRUSH_REGULAR_RATIO = 0.048;
+    /** CJK Hei/Sans regular vertical stem ratio (per-glyph median, calibrated across Noto Sans TC & MSJH). */
+    private static final double CJK_SANS_REGULAR_RATIO = 0.060;
+    /** CJK Ming/Song regular vertical stem ratio (per-glyph median, calibrated across Noto Serif TC & MingLiU). */
+    private static final double CJK_CONTRAST_REGULAR_RATIO = 0.054;
+    /** CJK Kai/Brush regular mid-stroke ratio (per-glyph median, calibrated on KaiU). */
+    private static final double CJK_BRUSH_REGULAR_RATIO = 0.050;
 
     private static final double CJK_RATIO_THRESHOLD = 0.25;
     private static final double STYLE_CONTRAST_THRESHOLD = 1.35;
+    private static final double BRUSH_TAPER_THRESHOLD = 1.65;
 
     private static final String STRAIGHT_LATIN = "HIEFLTNMnmhlbpqd1";
 
@@ -40,20 +41,23 @@ public final class StemMeasurer {
     private static final double LOG_WEIGHT_RATIO = Math.log(WEIGHT_RATIO);
 
     public enum StemKind {
-        GENERAL("General", 1.17, 1.0),
-        CJK_SANS("CJK Sans", 1.13, 0.85),
-        CJK_HIGH_CONTRAST("CJK Ming/Song", 1.12, 0.45),
-        CJK_BRUSH("CJK Brush/Kai", 1.12, 0.70);
+        GENERAL("General", 1.17, 1.17, 1.0),
+        CJK_SANS("CJK Sans", 1.15, 1.36, 0.92),
+        CJK_HIGH_CONTRAST("CJK Ming/Song", 1.18, 1.24, 0.08),
+        CJK_BRUSH("CJK Brush/Kai", 1.12, 1.25, 0.70);
 
         public final String displayName;
-        /** Geometric stem growth ratio per +100 weight steps. */
+        /** Geometric stem growth ratio per +100 weight steps above the anchor weight. */
         public final double weightRatio;
+        /** Geometric stem reduction ratio per -100 weight steps below the anchor weight. */
+        public final double lightWeightRatio;
         /** Vertical (horizontal-stroke) offset ratio relative to horizontal (vertical-stroke) offset. */
         public final double yWeightRatio;
 
-        StemKind(String displayName, double weightRatio, double yWeightRatio) {
+        StemKind(String displayName, double weightRatio, double lightWeightRatio, double yWeightRatio) {
             this.displayName = displayName;
             this.weightRatio = weightRatio;
+            this.lightWeightRatio = lightWeightRatio;
             this.yWeightRatio = yWeightRatio;
         }
     }
@@ -106,12 +110,15 @@ public final class StemMeasurer {
         double cjkRatio = totalMapped > 0 ? (double) cjkGids.size() / totalMapped : 0.0;
 
         // CJK path: classify pure-geometrically into Sans (Hei), High-Contrast (Ming/Song), or Brush (Kai)
+        // Uses per-glyph median runs for transform/anchor stems (monotonic across 100–900) and keeps
+        // per-glyph minimums for taper detection (Kai/Brush) and thin-stroke strain protection.
         if (cjkRatio >= CJK_RATIO_THRESHOLD && cjkGids.size() >= 10) {
-            double cjkH = measureSubset(reader, upem, cjkGids, false, true);
-            double cjkV = measureSubset(reader, upem, cjkGids, true, true);
-            double cjkAllRun = measureSubset(reader, upem, cjkGids, false, false);
+            double cjkMedH = measureSubset(reader, upem, cjkGids, false, RunMode.MEDIAN_PER_GLYPH);
+            double cjkMedV = measureSubset(reader, upem, cjkGids, true, RunMode.MEDIAN_PER_GLYPH);
+            double cjkMinH = measureSubset(reader, upem, cjkGids, false, RunMode.MIN_PER_GLYPH);
+            double cjkMinV = measureSubset(reader, upem, cjkGids, true, RunMode.MIN_PER_GLYPH);
 
-            if (!Double.isFinite(cjkH) || cjkH <= 0) {
+            if (!Double.isFinite(cjkMedH) || cjkMedH <= 0) {
                 double glob = measure(reader, upem);
                 return new StemProfile(
                         StemKind.GENERAL, glob, glob, glob, glob, GENERAL_REGULAR_RATIO, cjkRatio,
@@ -121,12 +128,15 @@ public final class StemMeasurer {
             // Measure embedded Latin straight stems (if present) for mixed CJK/Latin per-glyph scaling
             double latinStem = Double.NaN;
             if (straightLatinGids.size() >= 5) {
-                latinStem = measureSubset(reader, upem, straightLatinGids, false, true);
+                latinStem = measureSubset(reader, upem, straightLatinGids, false, RunMode.MIN_PER_GLYPH);
             }
 
-            double hvRatio = (Double.isFinite(cjkV) && cjkV > 0) ? (cjkH / cjkV) : 1.0;
-            double brushRatio = Double.isFinite(cjkAllRun) ? (cjkAllRun / cjkH) : 1.0;
-            double safeMin = (Double.isFinite(cjkV) && cjkV > 0) ? Math.min(cjkH, cjkV) : cjkH;
+            double hvRatio = (Double.isFinite(cjkMedV) && cjkMedV > 0) ? (cjkMedH / cjkMedV) : 1.0;
+            double taperH = (Double.isFinite(cjkMinH) && cjkMinH > 0) ? (cjkMedH / cjkMinH) : 1.0;
+            double taperV = (Double.isFinite(cjkMinV) && cjkMinV > 0) ? (cjkMedV / cjkMinV) : 1.0;
+            double safeMin = (Double.isFinite(cjkMinV) && cjkMinV > 0)
+                    ? Math.min(cjkMedH, cjkMinV)
+                    : cjkMedH;
 
             StemKind kind;
             double anchorStem;
@@ -135,22 +145,23 @@ public final class StemMeasurer {
 
             if (hvRatio >= STYLE_CONTRAST_THRESHOLD) {
                 kind = StemKind.CJK_HIGH_CONTRAST;
-                anchorStem = cjkH;
+                anchorStem = cjkMedH;
                 regularRatio = CJK_CONTRAST_REGULAR_RATIO;
                 mismatchThreshold = 125;
-            } else if (brushRatio >= STYLE_CONTRAST_THRESHOLD) {
+            } else if (taperH >= BRUSH_TAPER_THRESHOLD && taperV >= BRUSH_TAPER_THRESHOLD) {
                 kind = StemKind.CJK_BRUSH;
-                anchorStem = cjkAllRun;
+                anchorStem = cjkMedH;
                 regularRatio = CJK_BRUSH_REGULAR_RATIO;
                 mismatchThreshold = 125;
             } else {
                 kind = StemKind.CJK_SANS;
-                anchorStem = cjkH;
+                anchorStem = cjkMedH;
                 regularRatio = CJK_SANS_REGULAR_RATIO;
                 mismatchThreshold = 100;
             }
 
-            int measured = inferWeight(anchorStem, upem, regularRatio, 25);
+            int measured = inferWeight(
+                    anchorStem, upem, regularRatio, kind.weightRatio, kind.lightWeightRatio, 25);
             double resolvedLatin = (Double.isFinite(latinStem) && latinStem > 0) ? latinStem : anchorStem;
             return new StemProfile(
                     kind, anchorStem, anchorStem, safeMin, resolvedLatin, regularRatio, cjkRatio, measured, mismatchThreshold);
@@ -159,7 +170,7 @@ public final class StemMeasurer {
         // Latin / General path: prefer straight vertical stems when present, fallback to global scanline
         double stem = Double.NaN;
         if (straightLatinGids.size() >= 5) {
-            stem = measureSubset(reader, upem, straightLatinGids, false, true);
+            stem = measureSubset(reader, upem, straightLatinGids, false, RunMode.MIN_PER_GLYPH);
         }
         if (!Double.isFinite(stem) || stem <= 0) {
             stem = measure(reader, upem);
@@ -220,13 +231,19 @@ public final class StemMeasurer {
         return samples[sampleCount / 2];
     }
 
+    private enum RunMode {
+        MIN_PER_GLYPH,
+        MEDIAN_PER_GLYPH,
+        ALL_RUNS
+    }
+
     private static double measureSubset(
-            GlyphReader reader, int upem, List<Integer> gids, boolean verticalScan, boolean narrowestOnly)
+            GlyphReader reader, int upem, List<Integer> gids, boolean verticalScan, RunMode mode)
             throws IOException {
         if (gids.isEmpty()) return Double.NaN;
 
         double noiseFloor = upem * 0.004;
-        double ceiling = upem * 0.5;
+        double ceiling = upem * 0.25;
         double minSpan = upem * 0.15;
         int stride = Math.max(1, gids.size() / 300);
 
@@ -236,6 +253,7 @@ public final class StemMeasurer {
         CompactGlyph glyph = new CompactGlyph();
         int[] box = new int[4];
         double[] crossBuf = new double[64];
+        double[] runsBuf = new double[64];
 
         for (int i = 0; i < gids.size(); i += stride) {
             reader.readGlyph(gids.get(i), glyph);
@@ -254,25 +272,28 @@ public final class StemMeasurer {
             if (crossCount < 2) continue;
 
             Arrays.sort(crossBuf, 0, crossCount);
-            if (narrowestOnly) {
-                double narrowest = Double.POSITIVE_INFINITY;
-                for (int k = 0; k + 1 < crossCount; k += 2) {
-                    double width = crossBuf[k + 1] - crossBuf[k];
-                    if (width >= noiseFloor && width <= ceiling && width < narrowest) {
-                        narrowest = width;
-                    }
-                }
-                if (Double.isFinite(narrowest)) {
-                    if (sampleCount == samples.length) samples = Arrays.copyOf(samples, samples.length * 2);
-                    samples[sampleCount++] = narrowest;
-                }
-            } else {
+            if (mode == RunMode.ALL_RUNS) {
                 for (int k = 0; k + 1 < crossCount; k += 2) {
                     double width = crossBuf[k + 1] - crossBuf[k];
                     if (width >= noiseFloor && width <= ceiling) {
                         if (sampleCount == samples.length) samples = Arrays.copyOf(samples, samples.length * 2);
                         samples[sampleCount++] = width;
                     }
+                }
+            } else {
+                int runCount = 0;
+                for (int k = 0; k + 1 < crossCount; k += 2) {
+                    double width = crossBuf[k + 1] - crossBuf[k];
+                    if (width >= noiseFloor && width <= ceiling) {
+                        if (runCount == runsBuf.length) runsBuf = Arrays.copyOf(runsBuf, runsBuf.length * 2);
+                        runsBuf[runCount++] = width;
+                    }
+                }
+                if (runCount > 0) {
+                    Arrays.sort(runsBuf, 0, runCount);
+                    double chosen = (mode == RunMode.MIN_PER_GLYPH) ? runsBuf[0] : runsBuf[runCount / 2];
+                    if (sampleCount == samples.length) samples = Arrays.copyOf(samples, samples.length * 2);
+                    samples[sampleCount++] = chosen;
                 }
             }
         }
@@ -325,7 +346,28 @@ public final class StemMeasurer {
 
     /** Stem thickness at {@code weight} using a script-calibrated {@code weightRatio}. */
     public static double stemAt(double weight, double sourceWeight, double sourceStem, double weightRatio) {
-        return sourceStem * Math.pow(weightRatio, (weight - sourceWeight) / 100.0);
+        return stemAt(weight, sourceWeight, sourceStem, weightRatio, weightRatio);
+    }
+
+    /**
+     * Stem thickness at {@code weight} using asymmetric bold/light geometric ratios.
+     * Calibrated on Noto Sans TC (100–900) and Microsoft JhengHei (290/400/700).
+     */
+    public static double stemAt(
+            double weight, double sourceWeight, double sourceStem, double boldRatio, double lightRatio) {
+        double ratio = weight >= sourceWeight ? boldRatio : lightRatio;
+        return sourceStem * Math.pow(ratio, (weight - sourceWeight) / 100.0);
+    }
+
+    /** Infers weight class using the given script-specific {@code regularRatio} and asymmetric bold/light ratios. */
+    public static int inferWeight(
+            double stem, int upem, double regularRatio, double boldRatio, double lightRatio, int step) {
+        double reference = regularRatio * upem;
+        double safeStem = Math.max(1e-6, stem);
+        double logR = Math.log(safeStem >= reference ? boldRatio : lightRatio);
+        double weight = 400.0 + (100.0 * Math.log(safeStem / reference)) / logR;
+        int rounded = (int) (Math.round(weight / step) * step);
+        return Math.max(100, Math.min(900, rounded));
     }
 
     /** Infers weight class using the given script-specific {@code regularRatio}. */

@@ -32,8 +32,8 @@ public record Deformation(
         double yShift,
         double yWeightRatio
 ) {
-    /** How much of the outline growth is returned to advance width. */
-    private static final double ADVANCE_COMPENSATION = 0.8;
+    /** How much of the outline growth is returned to proportional advance width (calibrated on Noto Sans TC: ~0.53–0.56). */
+    private static final double ADVANCE_COMPENSATION = 0.55;
     /** Preserves right angles (sqrt(2) = 1.414) while preventing 2x spikes at acute CJK hooks/joins. */
     private static final double MAX_MITER = 1.45;
     /** Maximum fraction of a counter's width/height consumed by both opposing walls during emboldening. */
@@ -115,6 +115,15 @@ public record Deformation(
      * Zero per-point heap allocations.
      */
     public void applyInto(CompactGlyph source, CompactGlyph target) {
+        applyInto(source, target, false);
+    }
+
+    /**
+     * Applies this deformation to {@code source} and writes the result into reusable {@code target}.
+     * When {@code fixedAdvance} is {@code true} (used for full-width CJK ideographs), emboldening
+     * stays centered inside the em box and {@code advance} is preserved unchanged.
+     */
+    public void applyInto(CompactGlyph source, CompactGlyph target, boolean fixedAdvance) {
         int n = source.pointCount;
         int cc = source.contourCount;
         target.ensureContours(cc);
@@ -133,7 +142,7 @@ public record Deformation(
         }
 
         double shear = Math.tan(slant * Math.PI / 180.0);
-        double weightShift = weight;
+        double weightShift = fixedAdvance ? 0.0 : weight;
         double trackingShift = tracking / 2.0;
 
         float xMin = Float.POSITIVE_INFINITY;
@@ -147,7 +156,9 @@ public record Deformation(
         }
 
         double adv = source.advance;
-        if (adv > 0) {
+        if (fixedAdvance) {
+            adv = Math.max(0.0, adv * widthScale + tracking + advanceDelta);
+        } else if (adv > 0) {
             adv = adv * widthScale + 2.0 * weight * ADVANCE_COMPENSATION + tracking + advanceDelta;
             adv = Math.max(0.0, adv);
         }

@@ -57,7 +57,7 @@
 | **大字型記憶體架構** | 整檔與全字集輪廓、母版 deltas 全數駐留記憶體；處理數萬字 CJK 字型容易 OOM | **Per-Glyph Streaming**（逐字型串流）+ 磁碟暫存 `TempStore` + `FileChannel.read` 按需讀取 + SoA `CompactGlyph`（~9 B/pt），實測可在 **`-Xmx32m`** 下穩定處理 **49,370 字**的 `mingliub.ttc` |
 | **即時預覽機制** | 將整個輸出 `.ttf` Blob 載入瀏覽器 `@font-face` | **`VariableFontReader`** 直接從磁碟讀取 `preview.ttf` 與 `gvar`（含 **IUP 解碼**與 **512-entry LRU**），拖動滑桿僅計算畫面可見字元 |
 | **CJK 字重判斷** | 固定單一 `REGULAR_STEM_RATIO = 0.082`，中文字型普遍誤判為 `100` | 純幾何自動分類 `GENERAL` / `CJK_SANS` / `CJK_HIGH_CONTRAST` / `CJK_BRUSH`，並分離量測 `anchorStem`、`transformStem`、`minStroke`、`latinStem` |
-| **CJK Bold 與輪廓品質** | 全字型統一 `WEIGHT_RATIO = 1.17`、等向性偏移、`MAX_MITER = 2.0`，無內腔與細線保護 | 依字型類型採收斂 `weightRatio` 與各向異性 `yWeightRatio`、`MAX_MITER = 1.45`、內腔防填滿與細線防反轉保護、`on-curve` 精確直線求交 Offset、混合字型拉丁／CJK 分區筆畫縮放 |
+| **CJK Bold 與輪廓品質** | 全字型統一 `WEIGHT_RATIO = 1.17`、等向性偏移、`MAX_MITER = 2.0`，無內腔與細線保護 | 經 **`Noto Sans TC` / `Noto Serif TC`** 等 23 套真實字型校準之非對稱 `bold/light` 比率與 `yWeightRatio`（明體橫筆幾乎恆定 `0.08`）、`MAX_MITER = 1.45`、`ADVANCE_COMPENSATION = 0.55`、全形 CJK 固定字寬置中、內腔防填滿與細線防反轉保護、`on-curve` 精確直線求交 Offset、混合字型拉丁／CJK 分區筆畫縮放 |
 | **手動字重覆寫** | 無 | 提供 `Auto` / `Declared` / `Manual` 切換與 **`Bake glyf`**／**`Re-anchor`** 雙模式覆寫 |
 | **輸出檔案體積優化** | 預設 `wght` 建 8 個 stops；`gvar` 強制寫入所有點；保留舊點陣快取表 | 預設精簡為 **`100, 700, 900`** + `Prune` 按鈕；無損 **`gvar` IUP 稀疏點編碼**；自動移除 `EBDT`/`EBLC`/`EBSC`/`CBDT`/`CBLC`/`sbix` 等過時內嵌點陣快取表 |
 | **靜態 `.zip` 匯出** | 所有靜態 `.ttf` 與整個 `.zip` 同時駐留記憶體 | **`StaticZipWriter`** 單實例串流展平寫入 `STORED` ZIP，獨立背景執行緒運作並以穩定副本隔離預覽重建 |

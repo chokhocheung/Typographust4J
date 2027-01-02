@@ -130,7 +130,8 @@ public final class FamilyAssembler {
             boolean mItalic = m.italic && !allItalic;
             AxisModels.FontShape mShape = new AxisModels.FontShape(
                     m.metrics.unitsPerEm(), w, m.stem, m.stemProfile.minStroke(),
-                    m.stemProfile.kind().weightRatio, m.stemProfile.kind().yWeightRatio);
+                    m.stemProfile.kind().weightRatio, m.stemProfile.kind().lightWeightRatio,
+                    m.stemProfile.kind().yWeightRatio);
             DrawnFace df = new DrawnFace(
                     m.id, m.label(), m.fileName, w, mItalic, m.italicAngle, mShape,
                     m.glyphReader, m.cubic, glyphMap, mappedCount);
@@ -163,6 +164,7 @@ public final class FamilyAssembler {
                 def.stem,
                 def.stemProfile.minStroke(),
                 def.stemProfile.kind().weightRatio,
+                def.stemProfile.kind().lightWeightRatio,
                 def.stemProfile.kind().yWeightRatio);
 
         List<FaceRole> roles = new ArrayList<>(faces.size());

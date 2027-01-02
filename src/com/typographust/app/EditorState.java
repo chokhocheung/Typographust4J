@@ -360,7 +360,8 @@ public final class EditorState implements AutoCloseable {
             double declaredW = Math.min(900, Math.max(100, baseSource.declaredWeight()));
             AxisModels.FontShape manualShape = baseSource.shape().withWeight(this.manualWeight);
             double baseOffset = (StemMeasurer.stemAt(
-                    declaredW, manualShape.weight(), manualShape.stem(), manualShape.weightRatio())
+                    declaredW, manualShape.weight(), manualShape.stem(),
+                    manualShape.weightRatio(), manualShape.lightWeightRatio())
                     - manualShape.stem()) / 2.0;
             this.baseDeformation = Math.abs(baseOffset) < 1e-6
                     ? Deformation.IDENTITY

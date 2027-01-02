@@ -159,6 +159,7 @@ public final class SourceFace implements AutoCloseable {
                 stem,
                 stemProfile.minStroke(),
                 stemProfile.kind().weightRatio,
+                stemProfile.kind().lightWeightRatio,
                 stemProfile.kind().yWeightRatio);
     }
 

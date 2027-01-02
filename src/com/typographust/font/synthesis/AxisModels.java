@@ -26,19 +26,26 @@ public final class AxisModels {
             double stem,
             double minStroke,
             double weightRatio,
+            double lightWeightRatio,
             double yWeightRatio
     ) {
         public FontShape(int upem, double weight, double stem) {
-            this(upem, weight, stem, stem, StemMeasurer.WEIGHT_RATIO, 1.0);
+            this(upem, weight, stem, stem, StemMeasurer.WEIGHT_RATIO, StemMeasurer.WEIGHT_RATIO, 1.0);
         }
 
         public FontShape(int upem, double weight, double stem, double minStroke) {
-            this(upem, weight, stem, minStroke, StemMeasurer.WEIGHT_RATIO, 1.0);
+            this(upem, weight, stem, minStroke, StemMeasurer.WEIGHT_RATIO, StemMeasurer.WEIGHT_RATIO, 1.0);
+        }
+
+        public FontShape(
+                int upem, double weight, double stem, double minStroke, double weightRatio, double yWeightRatio) {
+            this(upem, weight, stem, minStroke, weightRatio, weightRatio, yWeightRatio);
         }
 
         public FontShape withWeight(double newWeight) {
             return new FontShape(
-                    upem, Math.min(1000, Math.max(1, newWeight)), stem, minStroke, weightRatio, yWeightRatio);
+                    upem, Math.min(1000, Math.max(1, newWeight)), stem, minStroke,
+                    weightRatio, lightWeightRatio, yWeightRatio);
         }
     }
 
@@ -101,7 +108,8 @@ public final class AxisModels {
     }
 
     private static double weightOffset(double target, FontShape shape) {
-        return (StemMeasurer.stemAt(target, shape.weight(), shape.stem(), shape.weightRatio()) - shape.stem()) / 2.0;
+        return (StemMeasurer.stemAt(
+                target, shape.weight(), shape.stem(), shape.weightRatio(), shape.lightWeightRatio()) - shape.stem()) / 2.0;
     }
 
     /** Builds a sensible preset axis calibrated against {@code shape}. */

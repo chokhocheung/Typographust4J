@@ -277,9 +277,9 @@ public final class FontBuilder {
         boolean[] isLatinGlyph = null;
         double latinStrokeScale = 1.0;
         var prof = source.stemProfile();
-        if (prof.kind() != com.typographust.font.synthesis.StemMeasurer.StemKind.GENERAL
-                && prof.transformStem() > 0.0
-                && prof.latinStem() > prof.transformStem() * 1.15) {
+        boolean isCjkFont = prof.kind() != com.typographust.font.synthesis.StemMeasurer.StemKind.GENERAL;
+        int upem = source.metrics().unitsPerEm();
+        if (isCjkFont && prof.transformStem() > 0.0 && prof.latinStem() > prof.transformStem() * 1.15) {
             latinStrokeScale = Math.min(2.0, prof.latinStem() / prof.transformStem());
             isLatinGlyph = new boolean[origNumGlyphs];
             for (Map.Entry<Integer, Integer> entry : source.cmap().entrySet()) {
@@ -459,10 +459,12 @@ public final class FontBuilder {
                     }
 
                     // Bake manual weight offset into the stored base glyf outline (preserving rawBase for synthetic stops)
+                    boolean cjkFixedAdv = isCjkFont && base.advance == upem
+                            && (isLatinGlyph == null || !isLatinGlyph[gid]);
                     if (hasBaseDef) {
                         rawBase.copyFrom(base);
                         Deformation bd = (latinBaseDef != null && isLatinGlyph[gid]) ? latinBaseDef : baseDef;
-                        bd.applyInto(rawBase, base);
+                        bd.applyInto(rawBase, base, cjkFixedAdv);
                     }
 
                     int n = base.pointCount;
@@ -572,10 +574,10 @@ public final class FontBuilder {
 
                             boolean atZero = isZero(syn.anchor());
                             if (atZero || !hasDrawnSlots) {
-                                synDef.applyInto(hasBaseDef ? rawBase : base, masterGlyphs[targetIdx]);
+                                synDef.applyInto(hasBaseDef ? rawBase : base, masterGlyphs[targetIdx], cjkFixedAdv);
                             } else {
                                 instantiateOne(base, drawnModel, drawnDx, drawnDy, drawnDAdv, syn.anchor(), basisBuf);
-                                synDef.applyInto(basisBuf, masterGlyphs[targetIdx]);
+                                synDef.applyInto(basisBuf, masterGlyphs[targetIdx], cjkFixedAdv);
                             }
                         }
                     }

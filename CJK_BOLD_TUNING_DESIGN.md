@@ -101,3 +101,18 @@
 ---
 
 確認這個方向沒問題後，我就直接修改 `Deformation.java`、`AxisModels.java`、`StemMeasurer.java` 與 `SourceFace.java`，並重跑上述量測比較腳本驗證改良前後的筆畫倍率與墨水密度！
+
+---
+
+## 6. 後續實作與跨字型再校準（2027-01-02 更新）
+
+本文件方案已實作，並於 **2027-01-02** 進一步以官方 **`Noto Sans TC`**（9 靜態字重 + VF）與 **`Noto Serif TC`**（8 靜態字重 + VF）完成跨字型再校準（完整數據見 [STEM_WEIGHT_DESIGN.md §7](STEM_WEIGHT_DESIGN.md#7-跨字型掃描線優化與再校準noto-sans-tc--noto-serif-tc--23-套實測)）：
+
+| `StemKind` | 現行 `weightRatio`（加粗） | 現行 `lightWeightRatio`（減幼） | 現行 `yWeightRatio` |
+| --- | ---: | ---: | ---: |
+| `GENERAL` | `1.17` | `1.17` | `1.00` |
+| `CJK_SANS` | **`1.15`** | **`1.36`** | **`0.92`** |
+| `CJK_HIGH_CONTRAST` | **`1.18`** | **`1.24`** | **`0.08`** |
+| `CJK_BRUSH` | `1.12` | `1.25` | `0.70` |
+
+此外，`Deformation.ADVANCE_COMPENSATION` 已修正為 **`0.55`**，且全形 CJK 方塊字（`advance == upem`）啟用 `fixedAdvance` 置中以維持字距零偏移。
